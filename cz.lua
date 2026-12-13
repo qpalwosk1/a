@@ -1,12 +1,12 @@
 --[[
-	车辆悬浮加速器 (双向加速版)
-	新增：反向加速功能 (Ctrl 或 点击后退按钮)。
-	UI：底部拆分为前进和后退双按钮，完美适配移动端。
+	车辆悬浮加速器 (防卡顿·常驻方块版)
+	修复了按住加速时瞬间卡顿的问题。
+	机制：透明方块在坐进车时生成并常驻，按加速仅改变速度，不再反复创建/销毁。
 ]]
 local Players = game:GetService("Players")
 local UserInputService = game:GetService("UserInputService")
 local RunService = game:GetService("RunService")
-local CoreGui = game:GetService("CoreGui") -- 如果报错，改成 player:WaitForChild("PlayerGui")
+local CoreGui = game:GetService("CoreGui") 
 
 local player = Players.LocalPlayer
 
@@ -15,12 +15,11 @@ local DEFAULT_MAX_SPEED = 300
 local DEFAULT_ACCELERATION = 10
 local currentSpeed = 0
 local isBoosting = false
-local boostDirection = 1 -- 1 代表前进，-1 代表后退
+local boostDirection = 1
 local isLocked = false
 local boostPart = nil
 local currentSeat = nil
 
--- 按键绑定
 local bindKeyForward = Enum.KeyCode.LeftShift
 local bindKeyBackward = Enum.KeyCode.LeftControl
 
@@ -52,7 +51,6 @@ title.Font = Enum.Font.GothamBold
 title.TextSize = 14
 title.Parent = mainFrame
 
--- 1. 最大速度设置
 local speedLabel = Instance.new("TextLabel")
 speedLabel.Size = UDim2.new(0.5, -10, 0, 25)
 speedLabel.Position = UDim2.new(0, 10, 0, 30)
@@ -76,7 +74,6 @@ speedInput.Parent = mainFrame
 local inputCorner = Instance.new("UICorner", speedInput)
 inputCorner.CornerRadius = UDim.new(0, 4)
 
--- 2. 每帧加速度设置
 local accelLabel = Instance.new("TextLabel")
 accelLabel.Size = UDim2.new(0.5, -10, 0, 25)
 accelLabel.Position = UDim2.new(0, 10, 0, 65)
@@ -100,7 +97,6 @@ accelInput.Parent = mainFrame
 local accelCorner = Instance.new("UICorner", accelInput)
 accelCorner.CornerRadius = UDim.new(0, 4)
 
--- 3. 锁定按钮
 local lockBtn = Instance.new("TextButton")
 lockBtn.Size = UDim2.new(1, -20, 0, 25)
 lockBtn.Position = UDim2.new(0, 10, 0, 100)
@@ -113,7 +109,6 @@ lockBtn.Parent = mainFrame
 local lockCorner = Instance.new("UICorner", lockBtn)
 lockCorner.CornerRadius = UDim.new(0, 6)
 
--- 4. 后退按钮 (左侧)
 local backBtn = Instance.new("TextButton")
 backBtn.Size = UDim2.new(0.5, -15, 0, 35)
 backBtn.Position = UDim2.new(0, 10, 1, -45)
@@ -126,7 +121,6 @@ backBtn.Parent = mainFrame
 local btnCornerBack = Instance.new("UICorner", backBtn)
 btnCornerBack.CornerRadius = UDim.new(0, 6)
 
--- 5. 前进按钮 (右侧)
 local forwardBtn = Instance.new("TextButton")
 forwardBtn.Size = UDim2.new(0.5, -15, 0, 35)
 forwardBtn.Position = UDim2.new(0.5, 5, 1, -45)
@@ -139,89 +133,94 @@ forwardBtn.Parent = mainFrame
 local btnCornerFwd = Instance.new("UICorner", forwardBtn)
 btnCornerFwd.CornerRadius = UDim.new(0, 6)
 
--- ================= 锁定位置逻辑 =================
 lockBtn.MouseButton1Click:Connect(function()
     isLocked = not isLocked
     if isLocked then
         mainFrame.Draggable = false
-        lockBtn.Text = "🔒 当前位置: 已锁定 (防误触)"
+        lockBtn.Text = "🔒 当前位置: 已锁定"
         lockBtn.BackgroundColor3 = Color3.fromRGB(180, 60, 60)
     else
         mainFrame.Draggable = true
-        lockBtn.Text = "🔓 当前位置: 未锁定 (可拖动)"
+        lockBtn.Text = "🔓 当前位置: 未锁定"
         lockBtn.BackgroundColor3 = Color3.fromRGB(80, 80, 80)
     end
 end)
 
--- ================= 核心物理逻辑 =================
-local function startBoost(direction)
-    if isBoosting then return end
-    
+-- ================= 核心逻辑：常驻方块 =================
+local function setupBoostPart()
     local char = player.Character
     local humanoid = char and char:FindFirstChildOfClass("Humanoid")
     currentSeat = humanoid and humanoid.SeatPart
     
+    -- 确保在车里，且还没生成过方块
     if currentSeat and (currentSeat:IsA("VehicleSeat") or currentSeat.Name:lower():find("seat")) then
+        if not boostPart or not boostPart.Parent then
+            boostPart = Instance.new("Part")
+            boostPart.Name = "MagicBooster"
+            boostPart.Size = Vector3.new(2, 2, 2)
+            boostPart.Transparency = 1
+            boostPart.CanCollide = false
+            boostPart.Massless = true
+            boostPart.CFrame = currentSeat.CFrame
+            boostPart.Parent = currentSeat
+            
+            local weld = Instance.new("WeldConstraint")
+            weld.Part0 = currentSeat
+            weld.Part1 = boostPart
+            weld.Parent = boostPart
+        end
+    end
+end
+
+local function startBoost(direction)
+    setupBoostPart() -- 检查/生成方块
+    
+    if boostPart and boostPart.Parent then
         isBoosting = true
-        boostDirection = direction -- 记录当前方向 (1 前进, -1 后退)
-        
-        boostPart = Instance.new("Part")
-        boostPart.Name = "MagicBooster"
-        boostPart.Size = Vector3.new(2, 2, 2)
-        boostPart.Transparency = 1
-        boostPart.CanCollide = false
-        boostPart.Massless = true
-        boostPart.CFrame = currentSeat.CFrame
-        boostPart.Parent = currentSeat
-        
-        local weld = Instance.new("WeldConstraint")
-        weld.Part0 = currentSeat
-        weld.Part1 = boostPart
-        weld.Parent = boostPart
+        boostDirection = direction
     end
 end
 
 local function stopBoost()
     isBoosting = false
-    if boostPart then
-        boostPart:Destroy()
-        boostPart = nil
-    end
     currentSpeed = 0
     
-    -- 恢复按钮颜色
+    -- 【核心修改】：停止时不销毁方块，只是让速度归零
+    if boostPart and boostPart.Parent then
+        boostPart.AssemblyLinearVelocity = Vector3.new(0, 0, 0)
+    end
+    
     forwardBtn.BackgroundColor3 = Color3.fromRGB(40, 160, 40)
     backBtn.BackgroundColor3 = Color3.fromRGB(200, 100, 40)
 end
 
--- 每帧加速逻辑
 RunService.Heartbeat:Connect(function()
     if isBoosting and boostPart and boostPart.Parent then
         local char = player.Character
         local humanoid = char and char:FindFirstChildOfClass("Humanoid")
+        
+        -- 如果跳车了，自动停止并清理
         if not currentSeat or not humanoid or humanoid.SeatPart ~= currentSeat then
             stopBoost()
+            if boostPart then
+                boostPart:Destroy()
+                boostPart = nil
+            end
             return
         end
         
         local maxSpd = tonumber(speedInput.Text) or DEFAULT_MAX_SPEED
         local frameAccel = tonumber(accelInput.Text) or DEFAULT_ACCELERATION
-        
         if frameAccel < 0.1 then frameAccel = 0.1 end
         
-        -- 获取车头朝向，并根据方向系数 (1 或 -1) 计算最终的加速向量
         local look = currentSeat.CFrame.LookVector * boostDirection
-        
-        -- 平滑加速
         currentSpeed = math.min(currentSpeed + frameAccel, maxSpd)
         
-        -- 施加推力
         boostPart.AssemblyLinearVelocity = look * currentSpeed
     end
 end)
 
 -- ================= 输入监听 =================
--- 电脑端按键
 UserInputService.InputBegan:Connect(function(input, gameProcessed)
     if gameProcessed then return end
     if input.KeyCode == bindKeyForward then
@@ -239,7 +238,6 @@ UserInputService.InputEnded:Connect(function(input, gameProcessed)
     end
 end)
 
--- 前进按钮监听
 forwardBtn.MouseButton1Down:Connect(function()
     forwardBtn.BackgroundColor3 = Color3.fromRGB(200, 50, 50)
     startBoost(1)
@@ -247,7 +245,6 @@ end)
 forwardBtn.MouseButton1Up:Connect(function() stopBoost() end)
 forwardBtn.MouseLeave:Connect(function() stopBoost() end)
 
--- 后退按钮监听
 backBtn.MouseButton1Down:Connect(function()
     backBtn.BackgroundColor3 = Color3.fromRGB(255, 150, 50)
     startBoost(-1)
