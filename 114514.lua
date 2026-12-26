@@ -1,6 +1,6 @@
 --[[
 	多功能总控面板 (WindUI整合版)
-	包含：斯安威斯坦 / 车辆双向加速 / 自动互动 / 自定义代码循环 / 退出与重生
+	包含：斯安威斯坦 / 车辆双向加速 / 自动互动(含互动速度) / 自定义代码循环 / 退出与重生
 ]]
 local Players = game:GetService("Players")
 local Lighting = game:GetService("Lighting")
@@ -33,7 +33,7 @@ if not ok or not WindUI then
 	end)
 end
 if not WindUI then
-	warn("WindUI 加载失败，请检查网络或改用本地UI版")
+	warn("WindUI 加载失败，请检查网络")
 	return
 end
 
@@ -56,11 +56,12 @@ local Config = {
 	AutoInteract = false,
 	InteractRange = 15,
 	InteractRate = 20,
+	InteractHoldTime = 0.05, -- 互动长按时间（秒），越小越快，0为瞬发
 
 	-- 自定义代码执行器
 	CustomRunning = false,
-	CustomRate = 40,       -- 每秒总执行次数
-	CustomThreads = 4,     -- 线程数
+	CustomRate = 40,
+	CustomThreads = 4,
 	CustomCode = 'game:GetService("ReplicatedStorage"):WaitForChild("Progression"):WaitForChild("Click"):FireServer()'
 }
 
@@ -418,10 +419,10 @@ vbFwd.MouseButton1Up:Connect(stopVeh)
 vbFwd.MouseLeave:Connect(stopVeh)
 vbBack.MouseButton1Down:Connect(function() startVeh(-1) end)
 vbBack.MouseButton1Up:Connect(stopVeh)
-vbBack.MouseLeave:Connect(stopVeh)
+vbBack.MouseLeave:Connect(stopVeh) -- 已修复：MouseButtonLeave -> MouseLeave
 
 -- =====================================================================
--- 模块3：自动互动周围物体
+-- 模块3：自动互动周围物体（含互动速度/长按时间调节）
 -- =====================================================================
 local interactTracked = {}
 
@@ -471,12 +472,18 @@ end
 
 local function firePrompt(prompt)
 	if not prompt or not prompt.Parent or prompt.Enabled == false then return end
+
+	-- 本地把游戏原本的长按时间改快，让进度条瞬间读完
+	pcall(function()
+		prompt.HoldDuration = math.clamp(Config.InteractHoldTime, 0, 1)
+	end)
+
 	if fireproximityprompt then
 		pcall(fireproximityprompt, prompt)
 	else
 		pcall(function()
 			prompt:InputHoldBegin()
-			task.wait(math.clamp(prompt.HoldDuration or 0.05, 0.01, 0.25))
+			task.wait(math.clamp(Config.InteractHoldTime, 0, 1))
 			prompt:InputHoldEnd()
 		end)
 	end
@@ -565,7 +572,7 @@ local function startCustomCode()
 
 	local rate = math.max(1, tonumber(Config.CustomRate) or 40)
 	local threads = math.max(1, math.floor(tonumber(Config.CustomThreads) or 4))
-	local waitTime = threads / rate -- 总速率 rate 次/秒，分摊到 threads 线程
+	local waitTime = threads / rate
 
 	for _ = 1, threads do
 		task.spawn(function()
@@ -582,7 +589,7 @@ local function stopCustomCode()
 	customGen += 1
 end
 
--- 多行代码编辑窗口（本地UI，避免WindUI单行输入限制）
+-- 多行代码编辑窗口
 local editorGui = Instance.new("ScreenGui")
 editorGui.Name = "CustomCodeEditorGui"
 editorGui.ResetOnSpawn = false
@@ -694,7 +701,7 @@ local Window = WindUI:CreateWindow({
 	Author = "AI整合",
 	Folder = "AllInOnePanel",
 	Size = UDim2.fromOffset(480, 360),
-	ToggleKey = Enum.KeyCode.RightAlt, -- 避免和车辆右Shift冲突
+	ToggleKey = Enum.KeyCode.RightAlt,
 	Theme = "Dark",
 	Transparent = true,
 })
@@ -815,6 +822,17 @@ InteractTab:Input({
 	Callback = function(text)
 		local n = tonumber(text)
 		if n and n > 0 then Config.InteractRate = math.clamp(n, 1, 200) end
+	end,
+})
+InteractTab:Input({
+	Title = "互动速度（长按秒数）",
+	Desc = "越小越快，0为瞬发（建议 0 ~ 0.5）",
+	Value = tostring(Config.InteractHoldTime),
+	Callback = function(text)
+		local n = tonumber(text)
+		if n and n >= 0 then
+			Config.InteractHoldTime = math.clamp(n, 0, 1)
+		end
 	end,
 })
 InteractTab:Button({
