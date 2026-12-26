@@ -418,7 +418,7 @@ vbFwd.MouseButton1Up:Connect(stopVeh)
 vbFwd.MouseLeave:Connect(stopVeh)
 vbBack.MouseButton1Down:Connect(function() startVeh(-1) end)
 vbBack.MouseButton1Up:Connect(stopVeh)
-vbBack.MouseButtonLeave:Connect(stopVeh)
+vbBack.MouseLeave:Connect(stopVeh)
 
 -- =====================================================================
 -- 模块3：自动互动周围物体
