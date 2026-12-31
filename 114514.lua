@@ -1,6 +1,6 @@
 --[[
-	多功能总控面板 (WindUI整合版)
-	包含：斯安威斯坦 / 车辆双向加速 / 自动互动(含互动速度) / 自定义代码循环 / 退出与重生
+	多功能总控面板 (WindUI整合版 - 自定义按键版)
+	包含：斯安威斯坦 / 车辆双向加速(可自定义按键) / 自动互动 / 自定义代码循环 / 退出与重生
 ]]
 local Players = game:GetService("Players")
 local Lighting = game:GetService("Lighting")
@@ -13,7 +13,13 @@ local player = Players.LocalPlayer
 local playerGui = player:WaitForChild("PlayerGui")
 local camera = Workspace.CurrentCamera
 
--- 清理旧UI，防止重复叠加
+-- 防止重复执行时旧循环继续叠加
+local oldCleanup = getgenv().AllInOne_Cleanup
+if type(oldCleanup) == "function" then
+	pcall(oldCleanup)
+end
+
+-- 清理旧UI
 for _, name in ipairs({
 	"MultiPanelGui", "SandyButtonGui", "VehicleBoostGUI", "SandevistanFlashGui",
 	"TopBallGui", "AutoInteractLocalUI", "AutoInteractTopBall", "CustomCodeEditorGui"
@@ -37,6 +43,54 @@ if not WindUI then
 	return
 end
 
+-- ================= 按键解析工具 =================
+local keyAliases = {
+	["右shift"] = Enum.KeyCode.RightShift,
+	["rightshift"] = Enum.KeyCode.RightShift,
+	["左shift"] = Enum.KeyCode.LeftShift,
+	["leftshift"] = Enum.KeyCode.LeftShift,
+	["右ctrl"] = Enum.KeyCode.RightControl,
+	["rightctrl"] = Enum.KeyCode.RightControl,
+	["右control"] = Enum.KeyCode.RightControl,
+	["rightcontrol"] = Enum.KeyCode.RightControl,
+	["左ctrl"] = Enum.KeyCode.LeftControl,
+	["leftctrl"] = Enum.KeyCode.LeftControl,
+	["左control"] = Enum.KeyCode.LeftControl,
+	["leftcontrol"] = Enum.KeyCode.LeftControl,
+	["空格"] = Enum.KeyCode.Space,
+	["space"] = Enum.KeyCode.Space,
+	["回车"] = Enum.KeyCode.Return,
+	["enter"] = Enum.KeyCode.Return,
+	["退格"] = Enum.KeyCode.Backspace,
+	["backspace"] = Enum.KeyCode.Backspace,
+	["上箭头"] = Enum.KeyCode.Up,
+	["下箭头"] = Enum.KeyCode.Down,
+	["左箭头"] = Enum.KeyCode.Left,
+	["右箭头"] = Enum.KeyCode.Right,
+	["up"] = Enum.KeyCode.Up,
+	["down"] = Enum.KeyCode.Down,
+	["left"] = Enum.KeyCode.Left,
+	["right"] = Enum.KeyCode.Right,
+}
+
+local function parseKey(text)
+	if not text then return nil end
+	local s = tostring(text):gsub("%s+", "")
+	if s == "" then return nil end
+	local lower = s:lower()
+
+	if keyAliases[lower] then
+		return keyAliases[lower]
+	end
+
+	for _, item in ipairs(Enum.KeyCode:GetEnumItems()) do
+		if item.Name:lower() == lower then
+			return item
+		end
+	end
+	return nil
+end
+
 -- ================= 全局配置 =================
 local Config = {
 	-- 斯安威斯坦
@@ -51,12 +105,16 @@ local Config = {
 	VehDecel = 1,
 	UseInertia = true,
 	ShowVehUI = false,
+	VehFwdKey = Enum.KeyCode.RightShift,
+	VehBackKey = Enum.KeyCode.RightControl,
+	VehFwdKeyName = "RightShift",
+	VehBackKeyName = "RightControl",
 
 	-- 自动互动
 	AutoInteract = false,
 	InteractRange = 15,
 	InteractRate = 20,
-	InteractHoldTime = 0.05, -- 互动长按时间（秒），越小越快，0为瞬发
+	InteractHoldTime = 0.05,
 
 	-- 自定义代码执行器
 	CustomRunning = false,
@@ -286,11 +344,12 @@ Instance.new("UICorner", sandyBtn).CornerRadius = UDim.new(1,0)
 sandyBtn.MouseButton1Click:Connect(sandyToggle)
 
 -- =====================================================================
--- 模块2：车辆双向加速（常驻方块 + 惯性）
+-- 模块2：车辆双向加速（常驻方块 + 惯性 + 自定义按键）
 -- =====================================================================
 local vehPart, vehSeat
 local vehSpeed, vehBoosting, vehCoasting = 0, false, false
 local vehDir, vehTargetDir, baseCarSpeed = 1, 1, 0
+local vehActiveKey = nil
 
 local function setupVeh()
 	local char = player.Character
@@ -419,10 +478,10 @@ vbFwd.MouseButton1Up:Connect(stopVeh)
 vbFwd.MouseLeave:Connect(stopVeh)
 vbBack.MouseButton1Down:Connect(function() startVeh(-1) end)
 vbBack.MouseButton1Up:Connect(stopVeh)
-vbBack.MouseLeave:Connect(stopVeh) -- 已修复：MouseButtonLeave -> MouseLeave
+vbBack.MouseLeave:Connect(stopVeh)
 
 -- =====================================================================
--- 模块3：自动互动周围物体（含互动速度/长按时间调节）
+-- 模块3：自动互动周围物体
 -- =====================================================================
 local interactTracked = {}
 
@@ -472,8 +531,6 @@ end
 
 local function firePrompt(prompt)
 	if not prompt or not prompt.Parent or prompt.Enabled == false then return end
-
-	-- 本地把游戏原本的长按时间改快，让进度条瞬间读完
 	pcall(function()
 		prompt.HoldDuration = math.clamp(Config.InteractHoldTime, 0, 1)
 	end)
@@ -587,6 +644,14 @@ end
 local function stopCustomCode()
 	Config.CustomRunning = false
 	customGen += 1
+end
+
+-- 保存给下次重复执行时清理旧循环
+getgenv().AllInOne_Cleanup = function()
+	Config.AutoInteract = false
+	Config.CustomRunning = false
+	sandySpawning = false
+	customGen = customGen + 1
 end
 
 -- 多行代码编辑窗口
@@ -788,11 +853,49 @@ VehicleTab:Toggle({
 })
 VehicleTab:Toggle({
 	Title = "显示原版车辆小窗（前进/后退）",
-	Desc = "也可以直接按 右Shift 前进 / 右Ctrl 后退",
+	Desc = "也可以通过自定义按键控制",
 	Value = Config.ShowVehUI,
 	Callback = function(state)
 		Config.ShowVehUI = state
 		vehGui.Enabled = state
+	end,
+})
+VehicleTab:Input({
+	Title = "前进加速按键",
+	Desc = "填按键名：字母如 E/Q/R，或 RightShift/LeftShift/Space",
+	Value = Config.VehFwdKeyName,
+	Callback = function(text)
+		local key = parseKey(text)
+		if key then
+			Config.VehFwdKey = key
+			Config.VehFwdKeyName = key.Name
+			pcall(function()
+				WindUI:Notify({Title="前进按键已修改", Content="现在是: " .. key.Name, Duration=3})
+			end)
+		else
+			pcall(function()
+				WindUI:Notify({Title="按键无效", Content="示例：E、Q、RightShift、LeftShift、Space", Duration=4})
+			end)
+		end
+	end,
+})
+VehicleTab:Input({
+	Title = "后退加速按键",
+	Desc = "填按键名：字母如 R/T/G，或 RightControl/LeftControl/Space",
+	Value = Config.VehBackKeyName,
+	Callback = function(text)
+		local key = parseKey(text)
+		if key then
+			Config.VehBackKey = key
+			Config.VehBackKeyName = key.Name
+			pcall(function()
+				WindUI:Notify({Title="后退按键已修改", Content="现在是: " .. key.Name, Duration=3})
+			end)
+		else
+			pcall(function()
+				WindUI:Notify({Title="按键无效", Content="示例：R、T、RightControl、LeftControl、Space", Duration=4})
+			end)
+		end
 	end,
 })
 
@@ -947,16 +1050,28 @@ ball.MouseButton1Click:Connect(function()
 end)
 
 -- =====================================================================
--- 键盘快捷键（F=斯安，右Shift=前进，右Ctrl=后退）
+-- 键盘快捷键（F=斯安，车辆前后按键读取 Config 自定义值）
 -- =====================================================================
 UserInputService.InputBegan:Connect(function(input, gp)
 	if gp then return end
-	if input.KeyCode == Enum.KeyCode.F then sandyToggle() end
-	if input.KeyCode == Enum.KeyCode.RightShift then startVeh(1) end
-	if input.KeyCode == Enum.KeyCode.RightControl then startVeh(-1) end
+	if input.KeyCode == Enum.KeyCode.F then
+		sandyToggle()
+	end
+	if input.KeyCode == Config.VehFwdKey then
+		vehActiveKey = input.KeyCode
+		startVeh(1)
+	elseif input.KeyCode == Config.VehBackKey then
+		vehActiveKey = input.KeyCode
+		startVeh(-1)
+	end
 end)
+
 UserInputService.InputEnded:Connect(function(input)
-	if input.KeyCode == Enum.KeyCode.RightShift or input.KeyCode == Enum.KeyCode.RightControl then
+	if input.KeyCode == Config.VehFwdKey
+		or input.KeyCode == Config.VehBackKey
+		or input.KeyCode == vehActiveKey
+	then
+		vehActiveKey = nil
 		stopVeh()
 	end
 end)
@@ -964,7 +1079,7 @@ end)
 pcall(function()
 	WindUI:Notify({
 		Title = "多功能总控台已加载",
-		Content = "点顶部⚡球或按右Alt打开面板；F键斯安；右Shift/右Ctrl车辆加速",
+		Content = "点顶部⚡球或按右Alt打开；车辆前进/后退按键可在车辆加速页自定义",
 		Duration = 6,
 	})
 end)
