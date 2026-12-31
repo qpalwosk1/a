@@ -1,6 +1,6 @@
 --[[
-	多功能总控面板 (WindUI整合版 - 自定义按键版)
-	包含：斯安威斯坦 / 车辆双向加速(可自定义按键) / 自动互动 / 自定义代码循环 / 退出与重生
+	多功能总控面板 (WindUI整合版 - 按键捕获绑定版)
+	车辆前进/后退按键改为：点击按钮 -> 直接按任意键保存；按退格清除并重新选择
 ]]
 local Players = game:GetService("Players")
 local Lighting = game:GetService("Lighting")
@@ -22,7 +22,8 @@ end
 -- 清理旧UI
 for _, name in ipairs({
 	"MultiPanelGui", "SandyButtonGui", "VehicleBoostGUI", "SandevistanFlashGui",
-	"TopBallGui", "AutoInteractLocalUI", "AutoInteractTopBall", "CustomCodeEditorGui"
+	"TopBallGui", "AutoInteractLocalUI", "AutoInteractTopBall", "CustomCodeEditorGui",
+	"KeyCaptureHudGui"
 }) do
 	local old = playerGui:FindFirstChild(name)
 	if old then old:Destroy() end
@@ -43,52 +44,28 @@ if not WindUI then
 	return
 end
 
--- ================= 按键解析工具 =================
-local keyAliases = {
-	["右shift"] = Enum.KeyCode.RightShift,
-	["rightshift"] = Enum.KeyCode.RightShift,
-	["左shift"] = Enum.KeyCode.LeftShift,
-	["leftshift"] = Enum.KeyCode.LeftShift,
-	["右ctrl"] = Enum.KeyCode.RightControl,
-	["rightctrl"] = Enum.KeyCode.RightControl,
-	["右control"] = Enum.KeyCode.RightControl,
-	["rightcontrol"] = Enum.KeyCode.RightControl,
-	["左ctrl"] = Enum.KeyCode.LeftControl,
-	["leftctrl"] = Enum.KeyCode.LeftControl,
-	["左control"] = Enum.KeyCode.LeftControl,
-	["leftcontrol"] = Enum.KeyCode.LeftControl,
-	["空格"] = Enum.KeyCode.Space,
-	["space"] = Enum.KeyCode.Space,
-	["回车"] = Enum.KeyCode.Return,
-	["enter"] = Enum.KeyCode.Return,
-	["退格"] = Enum.KeyCode.Backspace,
-	["backspace"] = Enum.KeyCode.Backspace,
-	["上箭头"] = Enum.KeyCode.Up,
-	["下箭头"] = Enum.KeyCode.Down,
-	["左箭头"] = Enum.KeyCode.Left,
-	["右箭头"] = Enum.KeyCode.Right,
-	["up"] = Enum.KeyCode.Up,
-	["down"] = Enum.KeyCode.Down,
-	["left"] = Enum.KeyCode.Left,
-	["right"] = Enum.KeyCode.Right,
-}
-
-local function parseKey(text)
-	if not text then return nil end
-	local s = tostring(text):gsub("%s+", "")
-	if s == "" then return nil end
-	local lower = s:lower()
-
-	if keyAliases[lower] then
-		return keyAliases[lower]
-	end
-
-	for _, item in ipairs(Enum.KeyCode:GetEnumItems()) do
-		if item.Name:lower() == lower then
-			return item
-		end
-	end
-	return nil
+-- ================= 按键名称美化 =================
+local function formatKeyName(kc)
+	if not kc then return "未绑定" end
+	local map = {
+		[Enum.KeyCode.Equals] = "= / +",
+		[Enum.KeyCode.Minus] = "-",
+		[Enum.KeyCode.LeftAlt] = "左Alt",
+		[Enum.KeyCode.RightAlt] = "右Alt",
+		[Enum.KeyCode.LeftShift] = "左Shift",
+		[Enum.KeyCode.RightShift] = "右Shift",
+		[Enum.KeyCode.LeftControl] = "左Ctrl",
+		[Enum.KeyCode.RightControl] = "右Ctrl",
+		[Enum.KeyCode.Space] = "空格",
+		[Enum.KeyCode.Backspace] = "退格",
+		[Enum.KeyCode.Return] = "回车",
+		[Enum.KeyCode.Tab] = "Tab",
+		[Enum.KeyCode.Up] = "上箭头",
+		[Enum.KeyCode.Down] = "下箭头",
+		[Enum.KeyCode.Left] = "左箭头",
+		[Enum.KeyCode.Right] = "右箭头",
+	}
+	return map[kc] or kc.Name
 end
 
 -- ================= 全局配置 =================
@@ -107,8 +84,6 @@ local Config = {
 	ShowVehUI = false,
 	VehFwdKey = Enum.KeyCode.RightShift,
 	VehBackKey = Enum.KeyCode.RightControl,
-	VehFwdKeyName = "RightShift",
-	VehBackKeyName = "RightControl",
 
 	-- 自动互动
 	AutoInteract = false,
@@ -122,6 +97,64 @@ local Config = {
 	CustomThreads = 4,
 	CustomCode = 'game:GetService("ReplicatedStorage"):WaitForChild("Progression"):WaitForChild("Click"):FireServer()'
 }
+
+-- ================= 按键捕获状态 =================
+local capturingTarget = nil -- "fwd" / "back" / nil
+local fwdBindBtn, backBindBtn -- 保存按钮对象用于更新文字
+
+-- 捕获时的屏幕提示层
+local captureGui = Instance.new("ScreenGui")
+captureGui.Name = "KeyCaptureHudGui"
+captureGui.ResetOnSpawn = false
+captureGui.DisplayOrder = 2147483647
+captureGui.Enabled = false
+captureGui.Parent = playerGui
+
+local captureFrame = Instance.new("Frame")
+captureFrame.Size = UDim2.new(0, 340, 0, 64)
+captureFrame.Position = UDim2.new(0.5, -170, 0.12, 0)
+captureFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 20)
+captureFrame.BackgroundTransparency = 0.1
+captureFrame.Parent = captureGui
+Instance.new("UICorner", captureFrame).CornerRadius = UDim.new(0, 8)
+
+local captureLabel = Instance.new("TextLabel")
+captureLabel.Size = UDim2.new(1, -16, 1, -16)
+captureLabel.Position = UDim2.new(0, 8, 0, 8)
+captureLabel.BackgroundTransparency = 1
+captureLabel.Text = ""
+captureLabel.TextColor3 = Color3.fromRGB(255, 220, 80)
+captureLabel.Font = Enum.Font.SourceSansBold
+captureLabel.TextSize = 15
+captureLabel.TextWrapped = true
+captureLabel.Parent = captureFrame
+
+local function refreshBindButtons()
+	pcall(function()
+		if fwdBindBtn then
+			fwdBindBtn:SetTitle("⌨️ 前进加速按键（当前: " .. formatKeyName(Config.VehFwdKey) .. "）")
+		end
+	end)
+	pcall(function()
+		if backBindBtn then
+			backBindBtn:SetTitle("⌨️ 后退加速按键（当前: " .. formatKeyName(Config.VehBackKey) .. "）")
+		end
+	end)
+end
+
+local function beginCapture(target)
+	capturingTarget = target
+	captureGui.Enabled = true
+	local label = (target == "fwd") and "前进加速键" or "后退加速键"
+	captureLabel.Text = "⌨️ 正在监听【" .. label .. "】\n请直接按任意键保存；按 退格/Delete/Esc 清除绑定"
+	pcall(function()
+		WindUI:Notify({
+			Title = "请按下按键",
+			Content = "正在设置" .. label .. "，按退格可清除",
+			Duration = 4
+		})
+	end)
+end
 
 -- =====================================================================
 -- 模块1：斯安威斯坦
@@ -344,7 +377,7 @@ Instance.new("UICorner", sandyBtn).CornerRadius = UDim.new(1,0)
 sandyBtn.MouseButton1Click:Connect(sandyToggle)
 
 -- =====================================================================
--- 模块2：车辆双向加速（常驻方块 + 惯性 + 自定义按键）
+-- 模块2：车辆双向加速（常驻方块 + 惯性 + 按键捕获）
 -- =====================================================================
 local vehPart, vehSeat
 local vehSpeed, vehBoosting, vehCoasting = 0, false, false
@@ -646,11 +679,11 @@ local function stopCustomCode()
 	customGen += 1
 end
 
--- 保存给下次重复执行时清理旧循环
 getgenv().AllInOne_Cleanup = function()
 	Config.AutoInteract = false
 	Config.CustomRunning = false
 	sandySpawning = false
+	capturingTarget = nil
 	customGen = customGen + 1
 end
 
@@ -860,42 +893,22 @@ VehicleTab:Toggle({
 		vehGui.Enabled = state
 	end,
 })
-VehicleTab:Input({
-	Title = "前进加速按键",
-	Desc = "填按键名：字母如 E/Q/R，或 RightShift/LeftShift/Space",
-	Value = Config.VehFwdKeyName,
-	Callback = function(text)
-		local key = parseKey(text)
-		if key then
-			Config.VehFwdKey = key
-			Config.VehFwdKeyName = key.Name
-			pcall(function()
-				WindUI:Notify({Title="前进按键已修改", Content="现在是: " .. key.Name, Duration=3})
-			end)
-		else
-			pcall(function()
-				WindUI:Notify({Title="按键无效", Content="示例：E、Q、RightShift、LeftShift、Space", Duration=4})
-			end)
-		end
+
+fwdBindBtn = VehicleTab:Button({
+	Title = "⌨️ 前进加速按键（当前: " .. formatKeyName(Config.VehFwdKey) .. "）",
+	Desc = "点击后直接按任意键保存；按退格(Backspace)清除绑定",
+	Icon = "keyboard",
+	Callback = function()
+		beginCapture("fwd")
 	end,
 })
-VehicleTab:Input({
-	Title = "后退加速按键",
-	Desc = "填按键名：字母如 R/T/G，或 RightControl/LeftControl/Space",
-	Value = Config.VehBackKeyName,
-	Callback = function(text)
-		local key = parseKey(text)
-		if key then
-			Config.VehBackKey = key
-			Config.VehBackKeyName = key.Name
-			pcall(function()
-				WindUI:Notify({Title="后退按键已修改", Content="现在是: " .. key.Name, Duration=3})
-			end)
-		else
-			pcall(function()
-				WindUI:Notify({Title="按键无效", Content="示例：R、T、RightControl、LeftControl、Space", Duration=4})
-			end)
-		end
+
+backBindBtn = VehicleTab:Button({
+	Title = "⌨️ 后退加速按键（当前: " .. formatKeyName(Config.VehBackKey) .. "）",
+	Desc = "点击后直接按任意键保存；按退格(Backspace)清除绑定",
+	Icon = "keyboard",
+	Callback = function()
+		beginCapture("back")
 	end,
 })
 
@@ -1023,7 +1036,7 @@ ExitTab:Button({
 })
 
 -- =====================================================================
--- 顶部悬浮⚡球（移动端开关面板）
+-- 顶部悬浮⚡球
 -- =====================================================================
 local ballGui = Instance.new("ScreenGui")
 ballGui.Name = "TopBallGui"
@@ -1050,23 +1063,75 @@ ball.MouseButton1Click:Connect(function()
 end)
 
 -- =====================================================================
--- 键盘快捷键（F=斯安，车辆前后按键读取 Config 自定义值）
+-- 按键捕获 + 快捷键监听
 -- =====================================================================
 UserInputService.InputBegan:Connect(function(input, gp)
+	-- 1. 如果正在捕获按键，优先处理
+	if capturingTarget then
+		if input.UserInputType == Enum.UserInputType.Keyboard and input.KeyCode ~= Enum.KeyCode.Unknown then
+			local kc = input.KeyCode
+			local label = (capturingTarget == "fwd") and "前进加速键" or "后退加速键"
+
+			-- 退格 / Delete / Esc：清除当前绑定，提示重新选
+			if kc == Enum.KeyCode.Backspace or kc == Enum.KeyCode.Delete or kc == Enum.KeyCode.Escape then
+				if capturingTarget == "fwd" then
+					Config.VehFwdKey = nil
+				else
+					Config.VehBackKey = nil
+				end
+				capturingTarget = nil
+				captureGui.Enabled = false
+				refreshBindButtons()
+				pcall(function()
+					WindUI:Notify({
+						Title = "已清除按键",
+						Content = label .. " 绑定已删除，请重新点击按钮选择",
+						Duration = 4
+					})
+				end)
+				return
+			end
+
+			-- 正常保存按键
+			if capturingTarget == "fwd" then
+				Config.VehFwdKey = kc
+			else
+				Config.VehBackKey = kc
+			end
+			capturingTarget = nil
+			captureGui.Enabled = false
+			refreshBindButtons()
+			pcall(function()
+				WindUI:Notify({
+					Title = "绑定成功",
+					Content = label .. " 已设置为: " .. formatKeyName(kc),
+					Duration = 3
+				})
+			end)
+		end
+		return
+	end
+
+	-- 2. 正常快捷键触发
 	if gp then return end
+
 	if input.KeyCode == Enum.KeyCode.F then
 		sandyToggle()
 	end
-	if input.KeyCode == Config.VehFwdKey then
+
+	if Config.VehFwdKey and input.KeyCode == Config.VehFwdKey then
 		vehActiveKey = input.KeyCode
 		startVeh(1)
-	elseif input.KeyCode == Config.VehBackKey then
+	elseif Config.VehBackKey and input.KeyCode == Config.VehBackKey then
 		vehActiveKey = input.KeyCode
 		startVeh(-1)
 	end
 end)
 
 UserInputService.InputEnded:Connect(function(input)
+	if capturingTarget then return end
+	if not vehActiveKey then return end
+
 	if input.KeyCode == Config.VehFwdKey
 		or input.KeyCode == Config.VehBackKey
 		or input.KeyCode == vehActiveKey
@@ -1079,7 +1144,7 @@ end)
 pcall(function()
 	WindUI:Notify({
 		Title = "多功能总控台已加载",
-		Content = "点顶部⚡球或按右Alt打开；车辆前进/后退按键可在车辆加速页自定义",
+		Content = "点顶部⚡球或按右Alt打开；车辆按键请在车辆加速页点击按钮后直接按键绑定",
 		Duration = 6,
 	})
 end)
